@@ -1,5 +1,4 @@
 import HLS from "hls-parser";
-import ivm from "isolated-vm";
 
 import { fetch, Request } from "undici";
 import { Innertube, Platform, Session } from "youtubei.js";
@@ -10,6 +9,9 @@ import { getYouTubeSession } from "../helpers/youtube-session.js";
 
 // https://github.com/LuanRT/YouTube.js/pull/1052
 Platform.shim.eval = async (data) => {
+  // isolated-vm is a native module that isn't available for all versions
+  // of node, so it's loaded only when needed to not break other services
+  const { default: ivm } = await import("isolated-vm");
   const isolate = new ivm.Isolate();
 
   try {

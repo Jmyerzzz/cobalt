@@ -3,7 +3,7 @@ the cobalt api package includes a `cobalt` command, which downloads media straig
 
 ## install
 requirements:
-- node.js >= 22
+- node.js >= 22 (>= 24 for youtube)
 - git
 - pnpm
 
