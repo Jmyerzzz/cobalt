@@ -5,6 +5,9 @@
     "author": "imput",
     "exports": "./src/cobalt.js",
     "type": "module",
+    "bin": {
+        "cobalt": "src/cli.js"
+    },
     "engines": {
         "node": ">=18.17"
     },
