@@ -181,6 +181,7 @@ export default async function(obj) {
             ...fileMetadata
         },
         bestAudio,
+        duration: json.duration / 1000,
         fileMetadata,
         isHLS,
     }
