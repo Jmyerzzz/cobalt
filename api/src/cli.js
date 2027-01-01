@@ -5,6 +5,7 @@ import os from "node:os";
 import http from "node:http";
 import path from "node:path";
 import { once } from "node:events";
+import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { pipeline } from "node:stream/promises";
@@ -177,10 +178,34 @@ const findFreePath = (filename) => {
     return result;
 }
 
-let partialFile, progress;
-const removePartialFile = () => {
-    if (partialFile) fs.rmSync(partialFile, { force: true });
-    partialFile = undefined;
+let progress;
+const partialFiles = new Set();
+const removePartialFiles = () => {
+    for (const file of partialFiles) {
+        fs.rmSync(file, { force: true });
+    }
+    partialFiles.clear();
+}
+
+const finalizeArgs = {
+    ".m4a": ["-movflags", "+faststart", "-f", "ipod"],
+    // many portable players can't read id3v2.4, which is ffmpeg's default
+    ".mp3": ["-id3v2_version", "3", "-f", "mp3"],
+    ".wav": ["-f", "wav"],
+}
+
+// files are streamed by ffmpeg, so it can't go back to fill in the duration
+// and index in their headers. computers don't mind, but simple devices often
+// refuse to play such files, so they're rewritten (without re-encoding)
+const finalize = async (input, output, args) => {
+    const ffmpegProcess = spawn(
+        ffmpeg,
+        ["-v", "error", "-y", "-i", input, "-map", "0", "-c", "copy", ...args, output],
+        { stdio: "ignore" }
+    );
+
+    const [ code ] = await once(ffmpegProcess, "close");
+    return code === 0;
 }
 
 const save = async (url, filename) => {
@@ -199,16 +224,27 @@ const save = async (url, filename) => {
         }
     }
 
-    partialFile = `${target}.part`;
+    const partialFile = `${target}.part`;
+    const finalizedFile = `${target}.final.part`;
+    partialFiles.add(partialFile).add(finalizedFile);
+
+    const args = finalizeArgs[path.extname(target)];
+    let finalized;
     try {
         await pipeline(body, showProgress, fs.createWriteStream(partialFile));
         if (size === 0) throw "the downloaded file is empty. try again!";
 
-        fs.renameSync(partialFile, target);
-        partialFile = undefined;
+        finalized = args && await finalize(partialFile, finalizedFile, args);
+        const source = finalized ? finalizedFile : partialFile;
+        size = fs.statSync(source).size;
+        fs.renameSync(source, target);
     } finally {
-        removePartialFile();
+        removePartialFiles();
         progress.stop();
+    }
+
+    if (args && !finalized) {
+        console.error("couldn't finalize the file, so it may not play on some devices.");
     }
 
     const time = formatTime((Date.now() - startTime) / 1000);
@@ -257,7 +293,7 @@ const download = async (link) => {
 
 process.on("SIGINT", () => {
     progress?.stop();
-    removePartialFile();
+    removePartialFiles();
     process.exit(130);
 });
 
