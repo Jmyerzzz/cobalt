@@ -19,7 +19,7 @@ to uninstall, run `npm uninstall -g @imput/cobalt-api`.
 cobalt "https://soundcloud.com/author/song"
 ```
 
-files are saved to the current folder, and existing files are never overwritten.
+files are saved to your downloads folder (`~/Downloads`), and existing files are never overwritten.
 links that contain `?` or `&` have to be wrapped in quotes, otherwise your shell will try to interpret them.
 
 | option            | description                                                          | default        |
@@ -28,7 +28,7 @@ links that contain `?` or `&` have to be wrapped in quotes, otherwise your shell
 | `-b`, `--bitrate` | bitrate of converted audio: `320`, `256`, `128`, `96`, `64`, `8`     | `320`          |
 | `-a`, `--audio`   | download only the audio of a video                                   |                |
 | `-q`, `--quality` | video quality: `max`, `2160`, `1440`, `1080`, `720`, and so on       | `1080`         |
-| `-o`, `--output`  | folder to save files to                                              | current folder |
+| `-o`, `--output`  | folder to save files to                                              | `~/Downloads`  |
 
 `best` keeps the original audio when possible, so it's faster and better than converting to another format.
 
