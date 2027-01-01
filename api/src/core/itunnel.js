@@ -38,7 +38,7 @@ const streamTunnel = (req, res) => {
     return stream(res, { type: 'internal', data: streamInfo });
 }
 
-export const setupTunnelHandler = () => {
+export const setupTunnelHandler = ({ quiet } = {}) => {
     const tunnelHandler = express();
 
     tunnelHandler.get('/itunnel', streamTunnel);
@@ -55,7 +55,9 @@ export const setupTunnelHandler = () => {
         exclusive: true
     }, () => {
         const { port } = server.address();
-        console.log(`${Green('[✓]')} internal tunnel handler running on 127.0.0.1:${port}`);
+        if (!quiet) console.log(`${Green('[✓]')} internal tunnel handler running on 127.0.0.1:${port}`);
         setTunnelPort(port);
     });
+
+    return server;
 }
