@@ -223,7 +223,8 @@ export default function({
             }
 
             if (r.isHLS || host === "vimeo") {
-                copy = false;
+                // soundcloud's aac can be remuxed from hls to m4a as is
+                copy = copy && host === "soundcloud" && audioFormat === "m4a";
                 processType = "audio";
             }
 

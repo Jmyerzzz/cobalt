@@ -167,8 +167,14 @@ const convertAudio = async (streamInfo, res) => {
         args.push('-vbr', 'off');
     }
 
-    if (streamInfo.audioFormat === 'mp4a') {
-        args.push('-movflags', 'frag_keyframe+empty_moov');
+    // mp4 can't be written to a pipe unless it's fragmented.
+    // fragments have to be short, because ffmpeg can't finalize headers
+    // that don't fit in its output buffer, which corrupts the whole file
+    if (streamInfo.audioFormat === 'm4a') {
+        args.push(
+            '-movflags', 'empty_moov+default_base_moof',
+            '-frag_duration', '5000000'
+        );
     }
 
     if (streamInfo.metadata) {
