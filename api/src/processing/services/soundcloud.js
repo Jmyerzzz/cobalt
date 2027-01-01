@@ -6,62 +6,84 @@ const cachedID = {
     id: ''
 }
 
+const findInScripts = async (html) => {
+    const scripts = [...html.matchAll(/<script[^>]+src="(https:\/\/a-v2\.sndcdn\.com\/[^"]+)"/g)];
+
+    // client_id is usually in one of the last scripts
+    for (const [, url] of scripts.reverse()) {
+        const script = await fetch(url).then(r => r.text()).catch(() => {});
+        const id = script?.match(/client_id\s*:\s*"([A-Za-z0-9]{32})"/)?.[1];
+        if (id) return id;
+    }
+}
+
 async function findClientID() {
     try {
-        const sc = await fetch('https://soundcloud.com/').then(r => r.text()).catch(() => {});
-        const scVersion = String(sc.match(/<script>window\.__sc_version="[0-9]{10}"<\/script>/)[0].match(/[0-9]{10}/));
+        const sc = await fetch('https://soundcloud.com/').then(r => r.text());
 
-        if (cachedID.version === scVersion) {
+        // this id expires independently of the web app's version,
+        // so it must never be cached
+        const hydratedID = sc.match(/"hydratable"\s*:\s*"apiClient"\s*,\s*"data"\s*:\s*\{\s*"id"\s*:\s*"([^"]+)"/)?.[1];
+        if (hydratedID) return hydratedID;
+
+        const scVersion = sc.match(/window\.__sc_version\s*=\s*"([0-9]+)"/)?.[1];
+        if (scVersion && cachedID.id && cachedID.version === scVersion) {
             return cachedID.id;
         }
 
-        let clientid = sc.match(/"hydratable"\s*:\s*"apiClient"\s*,\s*"data"\s*:\s*\{\s*"id"\s*:\s*"([^"]+)"/)?.[1];
-        if (!clientid) {
-            const scripts = sc.matchAll(/<script.+src="(.+)">/g);
-
-            for (let script of scripts) {
-                const url = script[1];
-
-                if (!url?.startsWith('https://a-v2.sndcdn.com/')) {
-                    return;
-                }
-
-                const scrf = await fetch(url).then(r => r.text()).catch(() => {});
-                const id = scrf.match(/,client_id:"([A-Za-z0-9]{32})",/);
-
-                if (id && id.length >= 2) {
-                    clientid = id[1];
-                    break;
-                }
-            }
+        const clientid = await findInScripts(sc);
+        if (clientid) {
+            cachedID.version = scVersion;
+            cachedID.id = clientid;
         }
-
-        cachedID.version = scVersion;
-        cachedID.id = clientid;
 
         return clientid;
     } catch {}
 }
 
+const getBitrate = (entry) => Number(entry.preset.match(/_(\d+)k$/)?.[1]) || 0;
+
 const findBestForPreset = (transcodings, preset) => {
-    let inferior;
-    for (const entry of transcodings) {
-        const protocol = entry?.format?.protocol;
+    return transcodings
+        .filter(entry =>
+            entry?.url
+            && !entry.snipped
+            && !entry.format?.protocol?.includes('encrypted')
+            && entry.preset?.startsWith(`${preset}_`)
+        )
+        .sort((a, b) =>
+            getBitrate(b) - getBitrate(a)
+            || (b.format?.protocol === 'progressive') - (a.format?.protocol === 'progressive')
+        )[0];
+}
 
-        if (entry.snipped || protocol?.includes('encrypted')) {
-            continue;
-        }
+// soundcloud is replacing mp3 & opus with aac, so older
+// formats may be missing, or listed but no longer available
+const getCandidates = (transcodings, preferredFormat) => {
+    const presets = preferredFormat === "mp3"
+                    ? ["mp3", "aac", "opus"]
+                    : ["aac", "opus", "mp3"];
 
-        if (entry?.preset?.startsWith(`${preset}_`)) {
-            if (protocol === 'progressive') {
-                return entry;
-            }
+    return presets
+        .map(preset => ({
+            // aac is always served in an mp4 container
+            bestAudio: preset === "aac" ? "m4a" : preset,
+            stream: findBestForPreset(transcodings, preset),
+        }))
+        .filter(({ stream }) => stream);
+}
 
-            inferior = entry;
-        }
-    }
+const getFileURL = async (stream, clientId, trackAuthorization) => {
+    try {
+        const url = new URL(stream.url);
+        url.searchParams.set("client_id", clientId);
+        url.searchParams.set("track_authorization", trackAuthorization);
 
-    return inferior;
+        const response = await fetch(url);
+        if (!response.ok) return;
+
+        return new URL((await response.json()).url);
+    } catch {}
 }
 
 export default async function(obj) {
@@ -108,32 +130,21 @@ export default async function(obj) {
         return { error: "content.paid" };
     }
 
-    if (!json.media?.transcodings || !json.media?.transcodings.length === 0) {
+    if (!json.media?.transcodings?.length) {
         return { error: "fetch.empty" };
     }
 
-    let bestAudio = "opus",
-        selectedStream = findBestForPreset(json.media.transcodings, "opus");
+    let file, bestAudio, isHLS;
+    for (const candidate of getCandidates(json.media.transcodings, obj.format)) {
+        file = await getFileURL(candidate.stream, clientId, json.track_authorization);
 
-    const mp3Media = findBestForPreset(json.media.transcodings, "mp3");
-
-    // use mp3 if present if user prefers it or if opus isn't available
-    if (mp3Media && (obj.format === "mp3" || !selectedStream)) {
-        selectedStream = mp3Media;
-        bestAudio = "mp3"
+        if (file) {
+            bestAudio = candidate.bestAudio;
+            isHLS = candidate.stream.format?.protocol === "hls"
+                    || file.pathname.endsWith(".m3u8");
+            break;
+        }
     }
-
-    if (!selectedStream) {
-        return { error: "fetch.empty" };
-    }
-
-    const fileUrl = new URL(selectedStream.url);
-    fileUrl.searchParams.set("client_id", clientId);
-    fileUrl.searchParams.set("track_authorization", json.track_authorization);
-
-    const file = await fetch(fileUrl)
-                     .then(async r => new URL((await r.json()).url))
-                     .catch(() => {});
 
     if (!file) return { error: "fetch.empty" };
 
@@ -171,6 +182,6 @@ export default async function(obj) {
         },
         bestAudio,
         fileMetadata,
-        isHLS: file.pathname.endsWith('.m3u8'),
+        isHLS,
     }
 }
