@@ -33,6 +33,7 @@ export default function({
             fileMetadata: !disableMetadata ? r.fileMetadata : false,
             requestIP,
             originalRequest: r.originalRequest,
+            duration: r.duration,
             subtitles: r.subtitles,
             cover: !disableMetadata ? r.cover : false,
             cropCover: !disableMetadata ? r.cropCover : false,

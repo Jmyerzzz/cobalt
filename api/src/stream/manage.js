@@ -40,6 +40,9 @@ export function createStream(obj) {
             audioCopy: !!obj.audioCopy,
             audioFormat: obj.audioFormat,
 
+            // in seconds, not available for most services
+            duration: obj.duration,
+
             isHLS: obj.isHLS || false,
             originalRequest: obj.originalRequest,
 

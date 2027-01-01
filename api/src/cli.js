@@ -85,6 +85,7 @@ const { randomizeCiphers } = await import("./misc/randomize-ciphers.js");
 const { verifyStream } = await import("./stream/manage.js");
 const { default: stream } = await import("./stream/stream.js");
 const { sanitizeString } = await import("./processing/create-filename.js");
+const { createProgress, formatSize, formatTime } = await import("./misc/cli-progress.js");
 
 const loadErrors = () => {
     try {
@@ -103,6 +104,8 @@ const describeError = ({ code, context } = {}) => {
     return text.replace(/\{\{\s*(\w+)\s*\}\}/g, (_, key) => context?.[key] ?? key);
 }
 
+let activeStream;
+
 // serves the same purpose as /tunnel in the api, but only for this process
 const startTunnel = async () => {
     const server = http.createServer(async (req, res) => {
@@ -119,6 +122,7 @@ const startTunnel = async () => {
             return res.sendStatus(info?.status ?? 500);
         }
 
+        activeStream = info;
         return stream(res, info);
     });
 
@@ -128,15 +132,38 @@ const startTunnel = async () => {
     env.apiURL = `http://127.0.0.1:${server.address().port}/`;
 }
 
+const estimateSize = (headers) => {
+    if (headers["content-length"]) return Number(headers["content-length"]);
+
+    const { type, duration, audioCopy, audioFormat, audioBitrate } = activeStream;
+    if (type === "audio" && duration && !audioCopy) {
+        const bitrate = audioFormat === "wav" ? 1411.2 : audioBitrate;
+        return duration * bitrate * 1000 / 8;
+    }
+
+    // the api adds 10% on top of the size of original files.
+    // its estimates for gifs are too far off to be useful
+    const estimate = Number(headers["estimated-content-length"]);
+    if (estimate > 0 && type !== "gif") return estimate / 1.1;
+}
+
 const open = async (url) => {
     if (new URL(url).origin === new URL(env.apiURL).origin) {
         // node:http never goes through a proxy, unlike fetch
         const [ response ] = await once(http.get(url), "response");
-        return { ok: response.statusCode === 200, body: response };
+        return {
+            ok: response.statusCode === 200,
+            total: estimateSize(response.headers),
+            body: response
+        };
     }
 
     const response = await fetch(url, { headers: { "user-agent": genericUserAgent } });
-    return { ok: response.ok, body: response.body };
+    return {
+        ok: response.ok,
+        total: Number(response.headers.get("content-length")),
+        body: response.body
+    };
 }
 
 const findFreePath = (filename) => {
@@ -150,9 +177,7 @@ const findFreePath = (filename) => {
     return result;
 }
 
-const formatSize = (bytes) => `${(bytes / 1e6).toFixed(1)} MB`;
-
-let partialFile;
+let partialFile, progress;
 const removePartialFile = () => {
     if (partialFile) fs.rmSync(partialFile, { force: true });
     partialFile = undefined;
@@ -160,17 +185,16 @@ const removePartialFile = () => {
 
 const save = async (url, filename) => {
     const target = findFreePath(sanitizeString(filename));
-    const { ok, body } = await open(url);
+    const startTime = Date.now();
+    const { ok, body, total } = await open(url);
     if (!ok) throw "the download couldn't be started. try again!";
 
-    let size = 0, lastUpdate = 0;
+    let size = 0;
+    progress = createProgress(path.basename(target), total);
     const showProgress = async function* (source) {
         for await (const chunk of source) {
             size += chunk.length;
-            if (process.stderr.isTTY && Date.now() - lastUpdate > 200) {
-                lastUpdate = Date.now();
-                process.stderr.write(`\r\x1b[Kdownloading ${filename}: ${formatSize(size)}`);
-            }
+            progress.add(chunk.length);
             yield chunk;
         }
     }
@@ -184,10 +208,11 @@ const save = async (url, filename) => {
         partialFile = undefined;
     } finally {
         removePartialFile();
-        if (process.stderr.isTTY) process.stderr.write("\r\x1b[K");
+        progress.stop();
     }
 
-    console.log(`saved ${target} (${formatSize(size)})`);
+    const time = formatTime((Date.now() - startTime) / 1000);
+    console.log(`✓ saved ${target} (${formatSize(size)} in ${time})`);
 }
 
 const download = async (link) => {
@@ -231,6 +256,7 @@ const download = async (link) => {
 }
 
 process.on("SIGINT", () => {
+    progress?.stop();
     removePartialFile();
     process.exit(130);
 });
