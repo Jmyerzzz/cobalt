@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import fs from "node:fs";
+import os from "node:os";
 import http from "node:http";
 import path from "node:path";
 import { once } from "node:events";
@@ -15,7 +16,7 @@ options:
   -b, --bitrate <kbps>     bitrate of converted audio: 320, 256, 128, 96, 64, 8 (default: 320)
   -a, --audio              download only the audio of a video
   -q, --quality <quality>  video quality: max, 2160, 1440, 1080, 720, ... (default: 1080)
-  -o, --output <folder>    where to save files (default: current folder)
+  -o, --output <folder>    where to save files (default: ~/Downloads)
   -h, --help               show this message
 
 links that contain "?" or "&" have to be wrapped in quotes.`;
@@ -34,7 +35,7 @@ const parseCLI = () => {
                 bitrate: { type: "string", short: "b", default: "320" },
                 audio: { type: "boolean", short: "a", default: false },
                 quality: { type: "string", short: "q", default: "1080" },
-                output: { type: "string", short: "o", default: "." },
+                output: { type: "string", short: "o", default: path.join(os.homedir(), "Downloads") },
                 help: { type: "boolean", short: "h", default: false },
             }
         });
